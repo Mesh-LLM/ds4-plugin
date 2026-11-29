@@ -1,0 +1,83 @@
+---
+title: Releasing
+description: How ds4-plugin releases ship — version bumps, tags, the release workflow, and how users update.
+---
+
+# Releasing
+
+`mesh-llm plugins install Mesh-LLM/ds4-plugin` installs the asset
+`ds4-plugin-aarch64-apple-darwin.tar.gz` (plus `.sha256`) from the **latest
+GitHub release**, not `main`. Merging does not ship anything; **a tag does**.
+The details below mirror the repo's
+[RELEASING.md](https://github.com/Mesh-LLM/ds4-plugin/blob/main/RELEASING.md).
+
+## The shortest working example
+
+The whole release is a version-bump PR plus a tag:
+
+```sh
+git tag v0.3.0 <merge-sha> && git push origin v0.3.0
+```
+
+The workflow then builds and publishes the archive that the install command
+serves.
+
+## The release process
+
+1. **Version bump PR.** Bump `version` in `Cargo.toml` **and** `plugin.toml`
+   (run `cargo check` so `Cargo.lock` follows). Merge it.
+2. **Tag the merge commit and push the tag.**
+   [.github/workflows/release.yml](https://github.com/Mesh-LLM/ds4-plugin/blob/main/.github/workflows/release.yml)
+   checks the tag matches both versions, builds the plugin and the pinned
+   upstream `ds4-server` on macOS, smokes the packaged archive, and publishes
+   the release with the archive and its checksum.
+3. **Verify.** `mesh-llm plugins install Mesh-LLM/ds4-plugin` in a clean
+   `HOME` should report the new version.
+
+Users update by re-running the same install command.
+
+## What the workflow builds
+
+On `macos-15`, the workflow clones upstream ds4 at the revision pinned by
+`revision=` in
+[scripts/package-macos.sh](https://github.com/Mesh-LLM/ds4-plugin/blob/main/scripts/package-macos.sh)
+(currently `0aaea5a238fb41a35106a551e73c8409dfb751ac`), builds `ds4-server`
+for portable Apple Silicon (`-mcpu=apple-m1`, not the runner's native CPU),
+and stages an archive containing:
+
+- the `ds4-plugin` executable and `plugin.toml` (name and command rewritten to
+  `ds4-plugin` so Mesh can resolve the GitHub reference);
+- `runtime/` with `ds4-server`, the Metal assets, upstream's
+  `download_model.sh`, its licence, a `UPSTREAM_REVISION` marker, and a
+  `RUNTIME.sha256` checksum list;
+- ad-hoc code signatures on both binaries.
+
+PRs that touch the packaging files (`release.yml`, `package-macos.sh`,
+`github_package.py`, `Cargo.toml`, `plugin.toml`) run the same build as a
+**dry run** — it produces an artifact but publishes nothing.
+
+## Bumping upstream ds4
+
+To pick up a new upstream ds4, change `revision=` in
+`scripts/package-macos.sh` to a clean upstream commit and release as above;
+the same PR also shows the dry-run build of the new revision.
+
+## Manual fallback
+
+On an Apple Silicon Mac with a clean ds4 checkout at the pinned revision:
+
+```sh
+just package-macos /path/to/ds4
+gh release create vX.Y.Z --target <sha> \
+  dist/ds4-plugin-aarch64-apple-darwin.tar.gz{,.sha256}
+```
+
+## What commonly goes wrong
+
+- **The tag does not match `Cargo.toml`/`plugin.toml`.** The workflow fails
+  the version check; re-tag the correct commit after fixing the version.
+- **You merged but nobody got the new version.** Expected — installing pulls
+  the latest release; shipping requires pushing the tag.
+- **Packaging PRs publish a release.** They cannot: they run in dry-run mode.
+- **Upstream revision changed underneath you.** `package-macos.sh` refuses to
+  package a checkout that is dirty or not exactly at the pinned revision.

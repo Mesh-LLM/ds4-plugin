@@ -1,0 +1,98 @@
+---
+title: Developing and Testing
+description: Build the ds4 plugin from source, run its test suite, and understand what CI exercises.
+---
+
+# Developing and Testing
+
+This page is for working on the plugin itself. The default test suite uses
+fake backends and a fake downloader — it never loads real weights and never
+downloads a model.
+
+## The shortest working example
+
+With a Rust toolchain and Python 3 available:
+
+```sh
+just verify
+```
+
+That runs the complete gate: `cargo fmt --all --check`, `cargo check --locked
+--all-targets`, `cargo clippy --locked --all-targets -- -D warnings`,
+`cargo test --locked`, and the Python script unit tests
+(`python3 -m unittest discover -s scripts -p 'test_*.py'`). Run Cargo serially.
+
+Other `just` recipes: `just build` (cargo build --locked), `just clean`, and
+the opt-in acceptance probe below.
+
+## What the tests cover
+
+- **Rust unit tests** — CLI parsing (exactly one of `--model`/`--weights`,
+  positive `--context`), engine argument construction (loopback host, no
+  `--ctx` by default), and the plugin manifest shape (one endpoint,
+  `managed_by_plugin`, `openai_compatible`).
+- **Lifecycle tests** (`tests/lifecycle.rs`) — a scripted fake `ds4-server`
+  and fake weights prove the process-tree guarantees: a host disconnect *or*
+  a host `SIGKILL` reaps the plugin's own backend, an unrelated process
+  survives, and an incompatible host never starts a backend.
+- **Script unit tests** (`scripts/test_acceptance.py`,
+  `scripts/test_github_package.py`) — model-free regressions for the
+  acceptance probe and archive composition, using fake HTTP servers.
+
+## Opt-in acceptance probe
+
+`just acceptance http://127.0.0.1:9337/v1` probes an endpoint that **you**
+own and have already authorized for inference. It never starts or stops Mesh,
+never loads weights, and never downloads files. It checks discovery (unique
+ids), plain chat, a full tool-call round trip, and SSE streaming including a
+proper `[DONE]` terminator and finish reasons
+([scripts/acceptance.py](https://github.com/Mesh-LLM/ds4-plugin/blob/main/scripts/acceptance.py)).
+
+## Integration against a released Mesh host
+
+CI additionally tests the plugin through a **released Mesh host**:
+
+1. [scripts/fetch_test_host.py](https://github.com/Mesh-LLM/ds4-plugin/blob/main/scripts/fetch_test_host.py)
+   downloads the checksum-pinned host declared in
+   [ci/mesh.json](https://github.com/Mesh-LLM/ds4-plugin/blob/main/ci/mesh.json)
+   (Mesh v0.77.0).
+2. [scripts/mesh_smoke.py](https://github.com/Mesh-LLM/ds4-plugin/blob/main/scripts/mesh_smoke.py)
+   installs the plugin into that isolated Mesh host and exercises the API,
+   with [scripts/mock_backend.py](https://github.com/Mesh-LLM/ds4-plugin/blob/main/scripts/mock_backend.py)
+   standing in as a fake ds4 executable so no model is ever loaded.
+
+## CI
+
+- [.github/workflows/verify.yml](https://github.com/Mesh-LLM/ds4-plugin/blob/main/.github/workflows/verify.yml)
+  runs the full verify gate plus the released-host smoke on every PR and on
+  pushes to `main`.
+- [.github/workflows/release.yml](https://github.com/Mesh-LLM/ds4-plugin/blob/main/.github/workflows/release.yml)
+  publishes releases from version tags and, on packaging PRs, runs the same
+  build as a no-publish dry run (see [Releasing](/releasing/)).
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `plugin.toml` | Manifest the host reads: name, version, description, command. |
+| `src/main.rs` | CLI parsing (`serve`, hidden `watch-backend`) and dispatch. |
+| `src/serving.rs` | Manifest, handshake, download, readiness, supervision, shutdown. |
+| `tests/lifecycle.rs` | Process-tree guarantees with fake backends. |
+| `scripts/` | Packaging, acceptance probe, released-host smoke, mock backend. |
+| `ci/mesh.json` | Pinned released Mesh host used by CI. |
+| `justfile` | `build`, `verify`, `clean`, `acceptance`, `package-macos`. |
+
+## House rules
+
+From the repo's [AGENTS.md](https://github.com/Mesh-LLM/ds4-plugin/blob/main/AGENTS.md):
+work on branches or worktrees and never push `main`; test the whole package;
+never start a real model during default tests; download only the model the
+user named, via the bundled upstream downloader; retain weights on
+shutdown/uninstall; keep inference on the direct HTTP data plane with plugin
+IPC control-only.
+
+## Where the exact commands live
+
+The authoritative list is the [justfile](https://github.com/Mesh-LLM/ds4-plugin/blob/main/justfile)
+and [.github/workflows/verify.yml](https://github.com/Mesh-LLM/ds4-plugin/blob/main/.github/workflows/verify.yml);
+anything you add must pass `just verify` in CI.

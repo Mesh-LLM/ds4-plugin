@@ -1,0 +1,91 @@
+---
+title: Configuration
+description: Every flag the ds4 plugin accepts, its defaults, and how Mesh configuration interacts with it.
+---
+
+# Configuration
+
+The plugin has deliberately few knobs: one required source (`--model` or
+`--weights`), a place to keep models, an optional context size, and a trial
+switch. This page is the complete list, with defaults, so you never have to
+guess.
+
+## The shortest working example
+
+The whole configuration story is one block in `~/.mesh-llm/config.toml`:
+
+```toml
+[[plugin]]
+name = "ds4-plugin"
+args = ["serve", "--model", "ds4f-q2"]
+```
+
+Mesh launches the installed plugin executable with those arguments, and the
+plugin does the rest (see [How It Works](/architecture/)).
+
+## `serve` options
+
+| Option | Meaning | Default |
+| --- | --- | --- |
+| `--model NAME` | ds4 model name as accepted by upstream's `download_model.sh` (e.g. `ds4f-q2`, `ds4f-q4`, `ds41f-q2`, `glm53-q2`, `qwen38-q4k`). Downloaded on first start if missing. | required (one of `--model`/`--weights`) |
+| `--weights PATH` | Existing GGUF weight file to serve instead of a named model. Must be an existing file. | required (one of `--model`/`--weights`) |
+| `--model-dir PATH` | Where named models are stored. | `~/.mesh-llm/models/ds4` |
+| `--context N` | Context size passed to ds4-server as `--ctx`. Must be positive. | omitted → ds4-server's own default (32768 at the pinned revision) |
+| `--standalone` | Run a direct loopback trial without Mesh; the HTTP port is printed on stderr. | off |
+| `--runtime PATH` | Hidden. Directory containing `ds4-server`, its Metal assets, and `download_model.sh`. | a `runtime/` directory next to the plugin executable |
+
+`--model` and `--weights` are mutually exclusive and one is required; passing
+both, or neither, is a command-line error. Also hidden is `watch-backend`,
+an internal subcommand the plugin uses to supervise the engine — never call
+it yourself (see [How It Works](/architecture/)).
+
+## Models
+
+- Model names come from [upstream's model list](https://github.com/antirez/ds4/blob/main/docs/MODELS.md);
+  the plugin has no catalog of its own. Only `ds4f-q2` (~81 GiB, DeepSeek V4
+  Flash Q2) has been tested through Mesh so far.
+- Weights are stored in `~/.mesh-llm/models/ds4` (override with `--model-dir`)
+  and are **kept** when you stop, uninstall, or upgrade the plugin.
+- An interrupted download resumes on the next start.
+- Some upstream models (the PRO and MXFP4 families) need the Hugging Face CLI:
+  `python3 -m pip install -U huggingface_hub hf_xet`. `HF_TOKEN` is honoured.
+
+## Context size
+
+ds4-server's default context is 32768 at the pinned upstream revision; the
+plugin passes no `--ctx` unless you set `--context`, so "omit it" means
+"upstream default", not zero. A value of `0` is rejected (`--context must be
+positive`).
+
+## How it interacts with Mesh
+
+- Set `mode = "on_demand"` in the `[runtime]` section so Mesh does not also
+  load a built-in model next to DwarfStar.
+- Mesh routes to DwarfStar as **one local endpoint**: the whole model runs in
+  one engine process on one machine; Mesh does not split it across Mesh nodes.
+- Mesh reads the `[[plugin]]` block at startup, so config changes take effect
+  only after you restart Mesh. `Ctrl+C` stops the plugin and the engine.
+
+## What commonly goes wrong
+
+- **Both or neither of `--model`/`--weights`** → the command line is rejected
+  before anything starts.
+- **`--weights` pointing at a missing path or directory** → startup fails
+  with `weights not found` or `weights must be a file`; the plugin does not
+  download for `--weights`.
+- **Model does not fit in memory** → the engine dies during startup; the
+  plugin reports `ds4-server exited during startup` and Mesh shows no model.
+  Pick a smaller quantization from upstream's list.
+- **Editing `config.toml` while Mesh runs** → no effect until restart.
+- **Renaming or moving the `runtime/` directory in the installed archive** →
+  startup fails (`runtime must contain ds4-server and its Metal assets` or
+  `runtime is missing download_model.sh; reinstall the plugin`).
+
+## Exact sources
+
+| Setting | Defined in |
+| --- | --- |
+| CLI flags and defaults | [src/main.rs](https://github.com/Mesh-LLM/ds4-plugin/blob/main/src/main.rs) |
+| Downloader invocation and weight resolution | [src/serving.rs](https://github.com/Mesh-LLM/ds4-plugin/blob/main/src/serving.rs) |
+| Plugin name, version, and command | [plugin.toml](https://github.com/Mesh-LLM/ds4-plugin/blob/main/plugin.toml) |
+| Model catalog and sizes | [upstream MODELS.md](https://github.com/antirez/ds4/blob/main/docs/MODELS.md) |

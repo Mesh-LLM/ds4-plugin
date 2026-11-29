@@ -57,3 +57,7 @@ probes an already running instance. Maintainers package with
 Metal assets, upstream `download_model.sh` and its licence.
 
 Releases: see [RELEASING.md](RELEASING.md).
+
+The same guidance is published as a browsable site in
+[docs-site](docs-site/). Run `npm run dev` inside that directory to preview it
+locally and `npm run build` to produce the static output.
