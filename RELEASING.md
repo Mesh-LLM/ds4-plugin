@@ -1,8 +1,10 @@
 # Releasing
 
 `mesh-llm plugins install Mesh-LLM/ds4-plugin` installs the asset
-`ds4-plugin-aarch64-apple-darwin.tar.gz` (+ `.sha256`) from the **latest GitHub
-release**, not `main`. Merging does not ship anything; a tag does.
+`ds4-plugin-<target>.tar.gz` (+ `.sha256`) from the latest GitHub release.
+Targets are `aarch64-apple-darwin`, `x86_64-unknown-linux-gnu`, and
+`aarch64-unknown-linux-gnu`. Merging a PR prepares the source. A version tag
+builds and ships the archives.
 
 1. PR bumping `version` in `Cargo.toml` and `plugin.toml` (and `Cargo.lock`,
    via `cargo check`). Merge it.
@@ -11,14 +13,15 @@ release**, not `main`. Merging does not ship anything; a tag does.
    git tag v0.3.0 <merge-sha> && git push origin v0.3.0
    ```
    `.github/workflows/release.yml` (also run as a no-publish dry run on PRs that touch packaging) checks the tag matches the version, builds
-   the plugin and the pinned upstream `ds4-server` on macOS, and publishes the
-   release with the archive.
+   the plugin and the pinned upstream `ds4-server` on all three targets,
+   smoke-tests the archives, and publishes them to the release.
 3. Check: `mesh-llm plugins install Mesh-LLM/ds4-plugin` in a clean `HOME`
    reports the new version.
 
 Users update by re-running the same install command. To bump upstream ds4,
-change `revision=` in `scripts/package-macos.sh`.
+change `revision=` in `scripts/package-native.sh`.
 
-Manual fallback (on an Apple Silicon Mac, clean ds4 checkout at that revision):
-`just package-macos /path/to/ds4`, then
-`gh release create vX.Y.Z --target <sha> dist/ds4-plugin-aarch64-apple-darwin.tar.gz{,.sha256}`.
+For a manual build, run `just package-macos /path/to/ds4` or
+`just package-linux /path/to/ds4` on each target, using a clean DwarfStar
+checkout at the pinned revision. Collect each archive and checksum before
+creating the release.

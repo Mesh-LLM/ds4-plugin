@@ -18,3 +18,8 @@ clean:
 # Build one self-contained release plugin, including pinned DwarfStar and Metal assets.
 package-macos source:
     bash scripts/package-macos.sh '{{source}}'
+
+# Build a Linux release archive with the pinned CPU backend.
+package-linux source:
+    test "$(uname -s)" = Linux
+    bash scripts/package-native.sh '{{source}}'
