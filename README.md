@@ -4,8 +4,11 @@ Run [DwarfStar (ds4)](https://github.com/antirez/ds4) models through Mesh's
 normal OpenAI-compatible API. The plugin bundles the engine, fetches the model
 you name, and starts and stops the server with Mesh.
 
-**Early access: Apple Silicon, Mesh v0.77.0+.** Models are large (DeepSeek V4
-Flash Q2 is ~81 GiB); pick one that fits your Mac's memory.
+**Early access: Apple Silicon and Linux x86-64/ARM64, Mesh v0.77.0+.** Apple
+Silicon uses Metal. Linux packages use the CPU backend for DeepSeek V4 Flash
+text inference. V4.1, GLM 5.3, Qwen 3.8 and vision need a GPU backend at the
+pinned DwarfStar revision. Models are large (DeepSeek V4 Flash Q2 is ~81 GiB),
+so pick one that fits available memory.
 
 ## Setup
 
@@ -52,8 +55,10 @@ client.
 `just build`, `just verify`, `just clean`. Default tests use fake backends and a
 fake downloader, never real weights. `just acceptance http://127.0.0.1:9337/v1`
 probes an already running instance. Maintainers package with
-`just package-macos /path/to/clean/pinned/ds4` (upstream revision
-`0aaea5a238fb41a35106a551e73c8409dfb751ac`); the archive includes `ds4-server`,
-Metal assets, upstream `download_model.sh` and its licence.
+`just package-macos /path/to/clean/pinned/ds4` or
+`just package-linux /path/to/clean/pinned/ds4` on the target platform
+(upstream revision `0aaea5a238fb41a35106a551e73c8409dfb751ac`). The archive
+includes `ds4-server`, the upstream `download_model.sh` and its licence.
+The macOS package also carries the Metal assets.
 
 Releases: see [RELEASING.md](RELEASING.md).

@@ -1,18 +1,36 @@
 name: Release
 # Push a tag vX.Y.Z (matching Cargo.toml/plugin.toml) to build and publish the
-# archive that `mesh-llm plugins install Mesh-LLM/ds4-plugin` downloads.
+# archives that `mesh-llm plugins install Mesh-LLM/ds4-plugin` downloads.
 # PRs touching packaging run the same build as a dry run (no publish).
 on:
   push:
     tags: ['v*']
   pull_request:
-    paths: ['.github/workflows/release.yml', 'scripts/package-macos.sh', 'scripts/github_package.py', 'Cargo.toml', 'plugin.toml']
+    paths:
+      - .github/workflows/release.yml
+      - scripts/package-macos.sh
+      - scripts/package-native.sh
+      - scripts/smoke-package.sh
+      - scripts/github_package.py
+      - Cargo.toml
+      - plugin.toml
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
-    runs-on: macos-15
+  package:
+    name: Package ${{ matrix.target }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            target: aarch64-apple-darwin
+          - runner: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - runner: ubuntu-22.04-arm
+            target: aarch64-unknown-linux-gnu
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -30,31 +48,37 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          rev=$(sed -n 's/^revision=//p' scripts/package-macos.sh)
+          rev=$(sed -n 's/^revision=//p' scripts/package-native.sh)
           git clone --filter=blob:none https://github.com/antirez/ds4.git "$RUNNER_TEMP/ds4"
           git -C "$RUNNER_TEMP/ds4" checkout --quiet "$rev"
       - name: Package
-        run: bash scripts/package-macos.sh "$RUNNER_TEMP/ds4"
+        run: bash scripts/package-native.sh "$RUNNER_TEMP/ds4"
       - name: Smoke the packaged archive
-        shell: bash
-        run: |
-          set -euo pipefail
-          t=$(mktemp -d); tar xzf dist/ds4-plugin-aarch64-apple-darwin.tar.gz -C "$t"
-          "$t/ds4-plugin/ds4-plugin" serve --help >/dev/null
-          test -x "$t/ds4-plugin/runtime/ds4-server"
-          test -f "$t/ds4-plugin/runtime/download_model.sh"
-          grep -q 'command = "ds4-plugin"' "$t/ds4-plugin/plugin.toml"
+        run: bash scripts/smoke-package.sh "dist/ds4-plugin-${{ matrix.target }}.tar.gz"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: ds4-plugin-archive
-          path: dist/ds4-plugin-aarch64-apple-darwin.tar.gz*
+          name: ds4-plugin-${{ matrix.target }}
+          path: dist/ds4-plugin-${{ matrix.target }}.tar.gz*
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: package
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: ds4-plugin-*
+          path: dist
+          merge-multiple: true
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/')
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          gh release create "$GITHUB_REF_NAME" --verify-tag --title "DwarfStar for Mesh $GITHUB_REF_NAME" \
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "DwarfStar for Mesh $GITHUB_REF_NAME" \
             --notes "Install or update: \`mesh-llm plugins install Mesh-LLM/ds4-plugin\`. Setup: see README." \
-            dist/ds4-plugin-aarch64-apple-darwin.tar.gz dist/ds4-plugin-aarch64-apple-darwin.tar.gz.sha256
+            dist/ds4-plugin-*.tar.gz dist/ds4-plugin-*.tar.gz.sha256
