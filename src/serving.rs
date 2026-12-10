@@ -170,10 +170,7 @@ pub async fn run(
         None => default_model_dir()?,
     };
     let executable = runtime.join("ds4-server");
-    ensure!(
-        executable.is_file(),
-        "runtime must contain ds4-server"
-    );
+    ensure!(executable.is_file(), "runtime must contain ds4-server");
     let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
     let port = listener.local_addr()?.port();
     drop(listener);
