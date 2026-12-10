@@ -10,8 +10,12 @@ on:
       - .github/workflows/release.yml
       - scripts/package-macos.sh
       - scripts/package-native.sh
+      - scripts/package-windows.py
       - scripts/smoke-package.sh
       - scripts/github_package.py
+      - src/**
+      - tests/attach.rs
+      - Cargo.lock
       - Cargo.toml
       - plugin.toml
   workflow_dispatch:
@@ -26,10 +30,19 @@ jobs:
         include:
           - runner: macos-15
             target: aarch64-apple-darwin
+            extension: tar.gz
           - runner: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
+            extension: tar.gz
           - runner: ubuntu-22.04-arm
             target: aarch64-unknown-linux-gnu
+            extension: tar.gz
+          - runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            extension: zip
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            extension: zip
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -42,23 +55,50 @@ jobs:
         run: |
           set -euo pipefail
           v=${GITHUB_REF_NAME#v}
-          grep -qx "version = \"$v\"" Cargo.toml
-          grep -qx "version = \"$v\"" plugin.toml
+          tr -d '\r' < Cargo.toml | grep -Fx "version = \"$v\""
+          tr -d '\r' < plugin.toml | grep -Fx "version = \"$v\""
       - name: Fetch pinned ds4
+        if: runner.os != 'Windows'
         shell: bash
         run: |
           set -euo pipefail
           rev=$(sed -n 's/^revision=//p' scripts/package-native.sh)
           git clone --filter=blob:none https://github.com/antirez/ds4.git "$RUNNER_TEMP/ds4"
           git -C "$RUNNER_TEMP/ds4" checkout --quiet "$rev"
-      - name: Package
+      - name: Package bundled engine
+        if: runner.os != 'Windows'
         run: bash scripts/package-native.sh "$RUNNER_TEMP/ds4"
       - name: Smoke the packaged archive
+        if: runner.os != 'Windows'
         run: bash scripts/smoke-package.sh "dist/ds4-plugin-${{ matrix.target }}.tar.gz"
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        if: runner.os == 'Windows'
+        with:
+          python-version: '3.12'
+      - name: Install the native Windows Rust toolchain
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup toolchain install 1.99.0-${{ matrix.target }} --profile minimal --component clippy
+          $rustBin = Split-Path (rustup which --toolchain 1.99.0-${{ matrix.target }} cargo)
+          Add-Content -Path $env:GITHUB_PATH -Value $rustBin
+      - name: Build and package the Windows connector
+        if: runner.os == 'Windows'
+        run: python scripts/package-windows.py ${{ matrix.target }}
+      - name: Verify the extracted Windows connector
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m zipfile -e 'dist/ds4-plugin-${{ matrix.target }}.zip' $env:RUNNER_TEMP
+          $env:DS4_TEST_PLUGIN = Join-Path $env:RUNNER_TEMP 'ds4-plugin/ds4-plugin.exe'
+          cargo clippy --locked --all-targets --target ${{ matrix.target }} -- -D warnings
+          cargo test --locked --release --target ${{ matrix.target }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ds4-plugin-${{ matrix.target }}
-          path: dist/ds4-plugin-${{ matrix.target }}.tar.gz*
+          path: dist/ds4-plugin-${{ matrix.target }}.${{ matrix.extension }}*
           if-no-files-found: error
 
   publish:
@@ -79,6 +119,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          cd dist
+          sha256sum -c ./*.sha256
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --title "DwarfStar for Mesh $GITHUB_REF_NAME" \
             --notes "Install or update: \`mesh-llm plugins install Mesh-LLM/ds4-plugin\`. Setup: see README." \
-            dist/ds4-plugin-*.tar.gz dist/ds4-plugin-*.tar.gz.sha256
+            ./*.tar.gz ./*.zip ./*.sha256
