@@ -1,4 +1,4 @@
 name = "ds4"
-version = "0.2.0"
+version = "0.2.1"
 description = "Serve DwarfStar inference through Mesh."
 command = "ds4"
