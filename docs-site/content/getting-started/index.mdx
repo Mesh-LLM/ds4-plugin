@@ -1,0 +1,74 @@
+---
+title: Install into Mesh
+description: Install the ds4 plugin, register it in Mesh config, and run your first DwarfStar model.
+---
+
+# Install into Mesh
+
+This page gets a DwarfStar model serving through Mesh's normal
+OpenAI-compatible API. The plugin is early access: **Apple Silicon macOS,
+Mesh v0.77.0+**, and only `ds4f-q2` has been tested through Mesh so far.
+
+## Install the plugin
+
+```sh
+mesh-llm plugins install Mesh-LLM/ds4-plugin
+```
+
+This installs the archive from the **latest GitHub release**, not `main`
+(see [Releasing](/releasing/)).
+
+## Register it with Mesh
+
+Add to `~/.mesh-llm/config.toml`:
+
+```toml
+[runtime]
+mode = "on_demand"   # don't also load a built-in model next to DwarfStar
+
+[[plugin]]
+name = "ds4-plugin"
+args = ["serve", "--model", "ds4f-q2"]
+```
+
+`--model` takes any model name upstream's downloader accepts, for example
+`ds4f-q2`, `ds4f-q4`, `ds41f-q2`, `glm53-q2`, `qwen38-q4k` — the full list is
+in [upstream's MODELS.md](https://github.com/antirez/ds4/blob/main/docs/MODELS.md).
+Already have weights? Use `"--weights", "/path/to/model.gguf"` instead of
+`--model`. Every option is tabulated on [Configuration](/configuration/).
+
+## Start and verify
+
+Run `mesh-llm serve`. On the first start the plugin downloads the model;
+progress shows in the terminal and an interrupted download resumes on the next
+start. Once the server is up, the model id appears in Mesh's discovery:
+
+```sh
+curl http://127.0.0.1:9337/v1/models
+```
+
+Use that id in any OpenAI-compatible client. Later starts of Mesh reuse the
+already-downloaded weights.
+
+## Stopping, changing, updating
+
+- `Ctrl+C` stops Mesh, the plugin, and the engine. Downloaded weights are kept.
+- Config changes take effect when you restart Mesh.
+- To update the plugin (or change upstream ds4), re-run the install command
+  after a new release; weights are stored outside the install directory, so an
+  upgrade never deletes them. See [Releasing](/releasing/).
+
+## What commonly goes wrong
+
+- **A built-in model also loads.** Keep `mode = "on_demand"` under
+  `[runtime]`; don't also load a built-in model next to DwarfStar.
+- **The model does not fit in memory.** DeepSeek V4 Flash Q2 is ~81 GiB;
+  check the size of the model you named against your Mac.
+- **The first start seems slow.** It is downloading tens of GiB; the progress
+  output is the downloader running. The download restarts where it left off if
+  you interrupt it.
+- **A PRO or MXFP4 model fails to download.** Those upstream models need the
+  Hugging Face CLI — `python3 -m pip install -U huggingface_hub hf_xet` — and
+  honour `HF_TOKEN`.
+- **Nothing is served after editing config.** Mesh reads the plugin config at
+  startup; restart Mesh for changes to apply.

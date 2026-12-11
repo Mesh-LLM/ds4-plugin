@@ -1,0 +1,70 @@
+---
+title: Try it standalone
+description: Run the plugin's direct loopback trial mode without touching Mesh configuration.
+---
+
+# Try it standalone
+
+The plugin has a trial mode that serves a model on a direct loopback port
+without Mesh. Use it to check that the bundled engine and your chosen model
+work before wiring anything into `config.toml`.
+
+## The shortest working example
+
+From an unpacked release archive (the `ds4-plugin` executable has a `runtime/`
+directory next to it):
+
+```sh
+./ds4-plugin serve --model ds4f-q2 --standalone
+```
+
+The plugin downloads the model if needed, starts the engine, and prints the
+HTTP port on stderr, for example `ds4: ready at http://127.0.0.1:64312/v1`.
+Probe it like any OpenAI-compatible server:
+
+```sh
+curl http://127.0.0.1:64312/v1/models
+```
+
+`Ctrl+C` stops the plugin and the engine. In trial mode there is no Mesh host:
+plugin IPC is skipped, but model acquisition, the engine, supervision, and
+shutdown behave exactly as in managed mode, so it exercises the same code
+paths.
+
+## Why use it
+
+- Verify a model runs on your machine before committing to a Mesh config
+  entry.
+- Drive the plugin from any plain HTTP client without a Mesh host.
+- The repository's own [opt-in acceptance probe](/developing/) also targets an
+  endpoint you point it at — trial mode is the natural way to produce one.
+
+## What the plugin does internally
+
+With `--standalone`, the plugin skips its "must be launched by Mesh" check —
+without it, `serve` refuses to start unless Mesh launched it, exiting with
+"serve must be launched by Mesh as a plugin; no server started". It then does
+everything managed mode does after the handshake: fetch the weights if needed,
+spawn the supervised `ds4-server` on an ephemeral loopback port, and wait
+until `/v1/models` lists a model.
+
+## What commonly goes wrong
+
+- **"serve must be launched by Mesh as a plugin"** — you forgot `--standalone`
+  when running the binary by hand.
+- **"runtime directory missing"** — the plugin expects a `runtime/` directory
+  (with `ds4-server` and its Metal assets) next to the executable, as in the
+  release archive. A bare `cargo build` output has no runtime; use the
+  packaged archive, or point the hidden `--runtime` flag at a provisioned
+  directory.
+- **Trial mode still downloads the model.** `--standalone` skips Mesh, not
+  the model; the same on-disk cache at `~/.mesh-llm/models/ds4` is used (or
+  pass `--model-dir`).
+- **Port collisions.** None to worry about: the port is always an ephemeral
+  loopback port printed to stderr.
+
+## Exact flags
+
+Trial mode accepts the same flags as [Configuration](/configuration/) plus
+`--standalone`. The full option list is in the plugin's `--help` and in
+[src/main.rs](https://github.com/Mesh-LLM/ds4-plugin/blob/main/src/main.rs).

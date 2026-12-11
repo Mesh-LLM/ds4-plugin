@@ -87,3 +87,7 @@ The macOS package also carries the Metal assets. Windows archives contain
 the connector executable and plugin manifest.
 
 Releases: see [RELEASING.md](RELEASING.md).
+
+The same guidance is published as a browsable site in
+[docs-site](docs-site/). Run `npm run dev` inside that directory to preview it
+locally and `npm run build` to produce the static output.

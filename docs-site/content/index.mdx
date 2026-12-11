@@ -1,0 +1,91 @@
+---
+title: DwarfStar for Mesh
+description: The managed DwarfStar (ds4) inference plugin for Mesh LLM — what it is, why to use it, and the shortest working setup.
+---
+
+# DwarfStar for Mesh
+
+The `ds4` plugin runs [DwarfStar (ds4)](https://github.com/antirez/ds4) models
+through [Mesh](https://github.com/Mesh-LLM/mesh-llm)'s normal
+OpenAI-compatible API. It is a managed plugin: the archive bundles the ds4
+engine at a pinned upstream revision, fetches the model you name on first
+start, and starts and stops the server together with Mesh.
+
+## Why use it
+
+- **No manual engine setup.** `ds4-server`, its Metal assets, and upstream's
+  `download_model.sh` ship inside the plugin archive, pinned to one upstream
+  revision.
+- **Model handling is delegated, not reinvented.** `serve --model NAME` runs
+  the bundled upstream downloader, which resumes interrupted downloads and
+  links the servable weights.
+- **Managed lifecycle.** The engine starts with Mesh, stops with Mesh, and
+  cannot outlive a killed Mesh process; downloaded weights survive stop,
+  uninstall, and upgrade.
+- **Standard API surface.** Once loaded, the model appears in `/v1/models` and
+  works with any OpenAI-compatible client through Mesh.
+
+## Status: early access
+
+This plugin is early access. The published archive targets **Apple Silicon**
+macOS only and requires **Mesh v0.77.0+**. Only `ds4f-q2` has been tested
+through Mesh so far. DwarfStar models are large — DeepSeek V4 Flash Q2
+(`ds4f-q2`) is ~81 GiB — so pick a model that fits your Mac's memory.
+
+## The shortest working example
+
+Install the plugin, register it with Mesh, and start Mesh:
+
+```sh
+mesh-llm plugins install Mesh-LLM/ds4-plugin
+```
+
+```toml
+# ~/.mesh-llm/config.toml
+[runtime]
+mode = "on_demand"   # don't also load a built-in model next to DwarfStar
+
+[[plugin]]
+name = "ds4-plugin"
+args = ["serve", "--model", "ds4f-q2"]
+```
+
+```sh
+mesh-llm serve
+```
+
+The first start downloads the model (progress shows in the terminal); later
+starts reuse it. Once loaded, the model id appears in
+`curl http://127.0.0.1:9337/v1/models` — use it in any OpenAI-compatible
+client. Full steps are on [Install into Mesh](/getting-started/).
+
+## What the plugin does internally
+
+In managed mode the plugin declares itself to Mesh over the plugin control
+protocol as one managed, OpenAI-compatible endpoint, runs the bundled upstream
+downloader to fetch the named model into `~/.mesh-llm/models/ds4`, then starts
+a supervised `ds4-server` process on an ephemeral loopback port. Inference
+traffic stays on the direct HTTP data plane; plugin IPC is control only. The
+full walkthrough — including how nothing survives a killed host — is on
+[How It Works](/architecture/).
+
+## What commonly goes wrong
+
+- Mesh also loads a built-in model: set `mode = "on_demand"` in the
+  `[runtime]` section.
+- A model does not fit in memory: DwarfStar models are tens of GiB (see the
+  sizes in [upstream's model list](https://github.com/antirez/ds4/blob/main/docs/MODELS.md)).
+- A download is interrupted: it resumes on the next start; nothing to clean
+  up by hand.
+- Some upstream models (the PRO and MXFP4 families) additionally need the
+  Hugging Face CLI; see [Configuration](/configuration/).
+
+## Where the exact options live
+
+| Question | Where |
+| --- | --- |
+| Every `serve` flag, default, and accepted value | [Configuration](/configuration/) |
+| Process model, supervision, deadlines | [How It Works](/architecture/) |
+| Building, testing, and CI from source | [Developing and Testing](/developing/) |
+| How releases ship | [Releasing](/releasing/) |
+| Authoritative short reference | the repo [README](https://github.com/Mesh-LLM/ds4-plugin/blob/main/README.md) |

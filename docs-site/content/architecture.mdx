@@ -1,0 +1,120 @@
+---
+title: How It Works
+description: The ds4 plugin's process model — handshake, model acquisition, supervision, and shutdown.
+---
+
+# How It Works
+
+The plugin is a single Rust binary with one job: keep exactly one ds4 engine
+running for Mesh, and take it down cleanly. This page walks the life of a
+`serve` process in order. Nothing here is configurable beyond
+[Configuration](/configuration/) — this is what the code does.
+
+## The shortest working example
+
+```toml
+[[plugin]]
+name = "ds4-plugin"
+args = ["serve", "--model", "ds4f-q2"]
+```
+
+That block produces the whole sequence below.
+
+## 1. Launch and handshake
+
+Mesh launches the plugin executable and connects over the plugin control
+protocol. The plugin declares its manifest with the `mesh-llm-plugin` crate:
+
+- metadata: name, package version, vendor "DwarfStar", description
+  "Managed local DwarfStar inference";
+- one inference provider (id `ds4`) pointing at `http://127.0.0.1:PORT/v1`
+  on an **ephemeral loopback port** (bound as `127.0.0.1:0`);
+- an endpoint flagged as managed by the plugin, speaking the
+  `openai_compatible` protocol;
+- startup policy `Any`.
+
+During the handshake the plugin checks the host's protocol version and refuses
+to start anything if it differs. If no compatible host initializes the plugin
+within **15 seconds**, it exits with "Mesh initialization timed out; no server
+started" — so no model process is ever allocated for an incompatible or
+unresponsive host.
+
+## 2. Model acquisition
+
+With `serve --model NAME`, the plugin runs the **bundled upstream**
+`download_model.sh` (from the pinned ds4 revision shipped in the archive) with
+`DS4_GGUF_DIR` pointed at the model directory. There is no bespoke downloader
+or catalog — upstream's script does the fetching, verification, and linking.
+
+The download is engineered to be cancel-safe:
+
+- The downloader runs in its **own process group**, so cancelling the fetch
+  SIGTERMs `curl`/Hugging Face processes too, not just the wrapper shell.
+- A tiny shell wrapper polls the plugin's PID every second, so the transfer
+  also stops if Mesh kills the plugin outright (no cleanup code runs then).
+- The downloader's stdout is piped to the plugin's stderr, which is why
+  progress shows in the Mesh terminal.
+- Upstream's script **resumes** partial downloads on the next start.
+
+When the download finishes, the plugin resolves the `ds4flash.gguf` link in
+its runtime directory to the real weight file and refuses to continue unless
+that path resolves inside the model directory — a mis-linked model cannot
+point the engine somewhere unexpected.
+
+Health checks keep answering normally while a large download or verification
+runs; the endpoint simply stays unready until the backend lists a model.
+
+## 3. Starting and watching the engine
+
+The plugin spawns a hidden `watch-backend` supervisor process, which spawns
+`ds4-server` with:
+
+```text
+ds4-server -m <weights> [--ctx <n>] --host 127.0.0.1 --port <port>
+```
+
+`--ctx` is passed only when `--context` was given. The plugin then polls
+`GET /v1/models` on the loopback port every second for up to 300 attempts
+(~5 minutes; each probe times out after 2 seconds) until the response lists a
+non-empty model array. If the engine exits during startup, the plugin reports
+`ds4-server exited during startup` immediately instead of waiting out the
+deadline.
+
+## 4. Supervision and shutdown
+
+The supervisor checks `getppid()` every 100 ms: if the plugin process dies —
+even with a hard `SIGKILL` from Mesh — the supervisor notices and kills the
+engine. There are no orphaned backends, and only the plugin's **own** engine
+is ever terminated; unrelated processes are untouched (the lifecycle tests
+prove both). On normal shutdown (`Ctrl+C` or `SIGTERM`) the plugin SIGTERMs
+its supervisor child and waits for it.
+
+Downloaded weights are never deleted by any of this: they live outside the
+plugin install directory and survive stop, crash, uninstall, and upgrade.
+
+## 5. The data plane
+
+Inference requests go from clients through Mesh to the engine over **direct
+HTTP on loopback**; the plugin's IPC connection is control-only (discovery,
+health, lifecycle). Mesh routes to DwarfStar as one local endpoint — the model
+is never split across Mesh nodes.
+
+## Reference table
+
+| Behavior | Value |
+| --- | --- |
+| Port | ephemeral, always `127.0.0.1` |
+| Host initialization deadline | 15 s |
+| Readiness poll | 1 s interval, 300 attempts (~5 min), 2 s probe timeout |
+| Engine exit during startup | fail fast |
+| Host disconnect or SIGKILL | supervisor reaps engine |
+| Download cancellation | process-group SIGTERM; resumes next start |
+| Readiness condition | `/v1/models` lists a non-empty model array |
+
+## Where this is implemented
+
+Everything above is in [src/serving.rs](https://github.com/Mesh-LLM/ds4-plugin/blob/main/src/serving.rs)
+(argument construction, download wrapper, readiness polling, supervision) and
+[src/main.rs](https://github.com/Mesh-LLM/ds4-plugin/blob/main/src/main.rs)
+(CLI and dispatch), with process-tree guarantees exercised by
+[tests/lifecycle.rs](https://github.com/Mesh-LLM/ds4-plugin/blob/main/tests/lifecycle.rs).
